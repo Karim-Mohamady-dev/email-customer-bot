@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>بوت عملاء الإيميل — معاينة</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: system-ui, "Segoe UI", Tahoma, sans-serif; background: #eef1f6; color: #1c2333; min-height: 100vh; display: flex; flex-direction: column; align-items: center; padding: 24px 16px; }
+  h1 { font-size: 22px; margin-bottom: 6px; }
+  p.sub { color: #5a6478; font-size: 14px; margin-bottom: 16px; text-align: center; max-width: 560px; line-height: 1.7; }
+  .inbox { width: 100%; max-width: 560px; background: #fff; border: 1px solid #dbe1ee; border-radius: 16px; overflow: hidden; box-shadow: 0 6px 24px rgba(20,30,60,.08); }
+  .inbox-head { background: #243b6b; color: #fff; padding: 12px 16px; font-size: 15px; display: flex; justify-content: space-between; align-items: center; }
+  .inbox-head span.mode { font-size: 11px; background: rgba(255,255,255,.22); padding: 3px 8px; border-radius: 999px; }
+  #thread { height: 420px; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 12px; background: #f7f9fc; }
+  .mail { border: 1px solid #e1e7f2; border-radius: 12px; background: #fff; padding: 10px 12px; max-width: 92%; }
+  .mail.customer { align-self: flex-start; background: #eef3ff; border-color: #cfddfb; }
+  .mail.bot { align-self: flex-end; }
+  .mail .meta { font-size: 11px; color: #7a8499; margin-bottom: 2px; }
+  .mail .subject { font-size: 13px; font-weight: 700; margin-bottom: 6px; }
+  .mail .body { font-size: 14px; line-height: 1.8; white-space: pre-wrap; }
+  .mail a { color: #243b6b; }
+  .quick { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 14px; border-top: 1px solid #e7ecf5; }
+  .quick button { border: 1px solid #d5dcee; background: #f4f7fd; border-radius: 999px; padding: 5px 12px; font-size: 12px; cursor: pointer; font-family: inherit; }
+  .compose { border-top: 1px solid #e7ecf5; padding: 10px 14px; display: flex; flex-direction: column; gap: 8px; }
+  .compose input, .compose textarea { width: 100%; border: 1px solid #d5dcee; border-radius: 10px; padding: 10px 12px; font-size: 14px; font-family: inherit; outline: none; resize: vertical; }
+  .compose .sendrow { display: flex; justify-content: flex-start; }
+  .compose button { border: 0; background: #243b6b; color: #fff; padding: 10px 26px; border-radius: 999px; cursor: pointer; font-size: 14px; font-family: inherit; }
+  .note { max-width: 560px; font-size: 12px; color: #7a8499; margin-top: 12px; line-height: 1.8; text-align: center; }
+</style>
+</head>
+<body>
+  <h1>📧 بوت عملاء الإيميل</h1>
+  <p class="sub">ده شكل البوت اللي بيرد على إيميلات عملائك وبيحجز لهم لوحده — جرّبيه هنا الأول. اكتبي إيميل كأنك عميلة، وهو هيرد عليكي بإيميل جاهز.</p>
+
+  <div class="inbox">
+    <div class="inbox-head"><span>📥 إنبوكس خدمة العملاء</span><span class="mode" id="mode">وضع تجريبي</span></div>
+    <div id="thread"></div>
+    <div class="quick" id="quick"></div>
+    <div class="compose">
+      <input id="subj" type="text" placeholder="عنوان الإيميل (اختياري)">
+      <textarea id="body" rows="3" placeholder="اكتبي إيميلك هنا… مثال: عايزة أحجز مكان في الويبينار"></textarea>
+      <div class="sendrow"><button onclick="send()">إرسال الإيميل ✉️</button></div>
+    </div>
+  </div>
+
+  <p class="note">معاينة ببيانات تجريبية — الأسعار والمواعيد أمثلة بس. في الوضع التجريبي الردود جاهزة، ولما المفتاح يتظبط البوت هيرد بذكاء اصطناعي حقيقي على إيميلات عملائك.</p>
+
+<script>
+let history = [];
+let booking = null; // { step: "name" | "slot", name: "" }
+
+// بيانات تجريبية للمعاينة — تتعدل من README قبل التشغيل الحقيقي.
+const PRICES = "أسعار الويبينار:\n• الحضور الأساسي: 300 جنيه (حضور مباشر + شهادة)\n• الباقة الكاملة: 750 جنيه (حضور + تسجيلات + ملفات + جلسة أسئلة خاصة)";
+function slots() {
+  const days = ["الأحد","الاتنين","الثلاثاء","الأربعاء","الخميس","الجمعة","السبت"];
+  const out = [];
+  for (let i = 1; i <= 3; i++) {
+    const d = new Date(Date.now() + i * 86400000);
+    out.push(days[d.getDay()] + " " + d.getDate() + "/" + (d.getMonth() + 1) + " الساعة 7 مساءً");
+  }
+  return out;
+}
+const QUICK = ["إيه الأسعار؟", "عايزة أحجز مكان", "المواعيد المتاحة إيه؟", "شكراً ليك"];
+
+const thread = document.getElementById("thread");
+function escapeHtml(s) {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+function linkify(text) {
+  return escapeHtml(text).replace(/(https?:\/\/[^\s<]+|wa\.me\/[^\s<]+)/g, (u) => {
+    const href = u.startsWith("http") ? u : "https://" + u;
+    return '<a href="' + href + '" target="_blank" rel="noopener">' + u + "</a>";
+  });
+}
+function addMail(who, subject, body) {
+  const d = document.createElement("div");
+  d.className = "mail " + who;
+  const meta = document.createElement("div");
+  meta.className = "meta";
+  meta.textContent = who === "customer" ? "منك ✉️" : "من فريق خدمة العملاء 🤖";
+  const subj = document.createElement("div");
+  subj.className = "subject";
+  subj.textContent = subject;
+  const b = document.createElement("div");
+  b.className = "body";
+  if (who === "bot") b.innerHTML = linkify(body);
+  else b.textContent = body;
+  d.appendChild(meta); d.appendChild(subj); d.appendChild(b);
+  thread.appendChild(d);
+  thread.scrollTop = thread.scrollHeight;
+}
+
+// ردود تجريبية — بتشتغل بس لما مفيش مفتاح API متظبط. مش من الموديل.
+function demoReply(text) {
+  if (booking && booking.step === "name") {
+    booking.name = text.replace(/^(أنا|اسمي|الاسم)\s*:?\s*/, "").trim().slice(0, 40) || text.trim().slice(0, 40);
+    booking.step = "slot";
+    const s = slots();
+    return "أهلاً بيك يا " + booking.name + " 👋\nالمواعيد المتاحة للحجز:\n1) " + s[0] + "\n2) " + s[1] + "\n3) " + s[2] + "\n\nرد عليّا برقم المعاد اللي يناسبك (1 أو 2 أو 3) وأنا أكدلك الحجز على طول.";
+  }
+  if (booking && booking.step === "slot") {
+    const s = slots();
+    const n = parseInt((text.match(/[123١٢٣]/) || ["0"])[0].replace("١","1").replace("٢","2").replace("٣","3"), 10);
+    if (n >= 1 && n <= 3) {
+      const ref = "BK-" + Math.floor(1000 + Math.random() * 9000);
+      const name = booking.name;
+      booking = null;
+      return "تم تأكيد حجزك ✅\n\nالاسم: " + name + "\nالمعاد: " + s[n - 1] + "\nرقم الحجز: " + ref + "\n\nهنبعتلك لينك الحضور على الإيميل قبل المعاد بساعة. لو احتجت تغيّر المعاد، رد على الإيميل ده برقم الحجز.";
+    }
+    return "معلش، مفهمتش اختيارك 🙂 رد برقم المعاد بس: 1 أو 2 أو 3.";
+  }
+  if (/احجز|حجز|مكان|اشترك/.test(text)) {
+    booking = { step: "name", name: "" };
+    return "أهلاً بيك 👋 يسعدنا نحجزلك مكانك.\nممكن تقولي اسمك بالكامل؟ وبعدها هعرض عليك المواعيد المتاحة تختار منها.";
+  }
+  if (/سعر|بكام|الأسعار|تكلفة|باقات/.test(text)) {
+    return PRICES + "\n\nلو حابب تحجز، رد عليّا بـ«احجز» وأنا أظبطلك مكانك في دقيقة.";
+  }
+  if (/مواعيد|امتى|معاد|متاح/.test(text)) {
+    const s = slots();
+    return "المواعيد المتاحة الجاية:\n• " + s[0] + "\n• " + s[1] + "\n• " + s[2] + "\n\nرد بـ«احجز» واختار المعاد اللي يناسبك.";
+  }
+  if (/شكرا|متشكر|تسلم/.test(text)) {
+    return "العفو، تحت أمرك في أي وقت 🌷 لو احتجت أي حاجة تانية، رد على الإيميل ده.";
+  }
+  if (/سلام|اهلا|أهلا|هاي|صباح|مساء/.test(text)) {
+    return "أهلاً بيك 👋 أنا مساعد خدمة العملاء. أقدر أجاوبك عن الأسعار والمواعيد، أو أحجزلك مكانك على طول. تحب تبدأ بإيه؟";
+  }
+  return "وصلنا إيميلك، شكراً لتواصلك 📩\nأقدر أساعدك في: الأسعار، المواعيد المتاحة، وحجز مكانك. اكتبلي طلبك وأنا أرد عليك على طول.";
+}
+
+async function send() {
+  const subjEl = document.getElementById("subj");
+  const bodyEl = document.getElementById("body");
+  const text = bodyEl.value.trim();
+  if (!text) return;
+  const subject = subjEl.value.trim() || "استفسار";
+  subjEl.value = ""; bodyEl.value = "";
+  addMail("customer", subject, text);
+  history.push({ role: "user", content: "العنوان: " + subject + "\n" + text });
+  const thinking = document.createElement("div");
+  thinking.className = "mail bot";
+  thinking.innerHTML = '<div class="meta">من فريق خدمة العملاء 🤖</div><div class="body">بيكتب الرد…</div>';
+  thread.appendChild(thinking);
+  thread.scrollTop = thread.scrollHeight;
+  try {
+    const r = await fetch("/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ messages: history })
+    });
+    thinking.remove();
+    if (r.ok) {
+      const data = await r.json();
+      document.getElementById("mode").textContent = "متصل بالـ API";
+      addMail("bot", "رد: " + subject, data.reply);
+      history.push({ role: "assistant", content: data.reply });
+      return;
+    }
+    throw new Error("no-api");
+  } catch (e) {
+    thinking.remove();
+    const reply = demoReply(text);
+    addMail("bot", "رد: " + subject, reply);
+    history.push({ role: "assistant", content: reply });
+  }
+}
+
+QUICK.forEach(q => {
+  const b = document.createElement("button");
+  b.textContent = q;
+  b.onclick = () => { document.getElementById("body").value = q; send(); };
+  document.getElementById("quick").appendChild(b);
+});
+document.getElementById("body").addEventListener("keydown", e => {
+  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) send();
+});
+addMail("bot", "أهلاً بيك 👋", "أهلاً بيك في خدمة العملاء 👋\nابعت إيميلك وهرد عليك على طول — اسأل عن الأسعار أو المواعيد، أو اكتب «احجز» وأنا أحجزلك مكانك.");
+</script>
+</body>
+</html>
